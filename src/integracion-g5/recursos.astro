@@ -1,0 +1,71 @@
+---
+// Recursos del servidor: consumo y límites de los contenedores de la radio, con el gestor cgroups v2 del Proyecto 9.
+import App from '../layouts/App.astro';
+const esAdmin = Astro.locals.usuario?.rol === 'administrador';
+const unidades = (process.env.GESTOR_UNIDADES ?? 'azuracast,mysql-radio').split(',').map((s) => s.trim()).filter(Boolean);
+---
+<App title="Recursos" active="">
+  <section class="mx-auto flex max-w-[980px] flex-col gap-5">
+    <header>
+      <p class="label">Servidor</p>
+      <h1 class="mt-1 font-display text-[26px] leading-8 font-bold text-hi">Recursos del servidor</h1>
+      <p class="mt-1 max-w-[70ch] text-sm leading-5 text-muted">Muestra cuánta CPU, memoria y procesos usa cada servicio de la radio, y permite ponerle límites sin reiniciarlo. Así, si un servicio se descontrola, no tumba a los demás. Lo hace el gestor de cgroups v2 del Proyecto 9 (Sistemas Operativos).</p>
+    </header>
+    {unidades.map((u) => (
+      <section class="card flex flex-col gap-3" data-unidad={u}>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="font-display text-[19px] font-bold text-hi" data-no-traducir>{u}</h2>
+          <span class="pill c-faint" data-ok>Leyendo…</span>
+        </div>
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div><p class="label !text-muted">CPU</p><p class="mt-1 text-[22px] font-bold text-hi" data-cpu>—</p><p class="text-xs text-muted" data-cpu-max></p></div>
+          <div><p class="label !text-muted">Memoria</p><p class="mt-1 text-[22px] font-bold text-hi" data-mem>—</p><p class="text-xs text-muted" data-mem-max></p></div>
+          <div><p class="label !text-muted">Procesos</p><p class="mt-1 text-[22px] font-bold text-hi" data-pids>—</p><p class="text-xs text-muted" data-pids-max></p></div>
+        </div>
+        {esAdmin && (
+          <form class="flex flex-wrap items-end gap-3 border-t border-white/10 pt-3" data-form>
+            <label class="text-xs text-muted">CPU (% de un núcleo)<input class="field mt-1 w-32" type="number" name="cpu" min="1" value="150" /></label>
+            <label class="text-xs text-muted">Memoria (MB)<input class="field mt-1 w-32" type="number" name="mem" min="6" value="3000" /></label>
+            <label class="text-xs text-muted">Procesos<input class="field mt-1 w-32" type="number" name="pids" min="1" value="1000" /></label>
+            <button class="btn-primary h-10 py-0" type="submit">Aplicar límites</button>
+          </form>
+        )}
+        <p class="text-[13px] text-muted" data-msg role="status" aria-live="polite"></p>
+      </section>
+    ))}
+  </section>
+</App>
+<script>
+  import { api } from '../scripts/api';
+  type M = { cpu_uso: number; cpu_max: string; memoria_mb: number; memoria_max: string; procesos: number; pids_max: string; oom_kill: number };
+  const poner = (c: Element, s: string, t: string) => { c.querySelector(s)!.textContent = t; };
+  const limite = (t: string, f: (n: number) => string) => (t === 'max' ? 'sin límite' : `límite: ${f(Number(t))}`);
+  function pintar(c: Element, m: M) {
+    const [cuota, periodo] = m.cpu_max.split(' ');
+    const ok = c.querySelector('[data-ok]')!;
+    ok.textContent = m.oom_kill ? `Responde · ${m.oom_kill} OOM` : 'Responde'; ok.className = 'pill c-mint';
+    poner(c, '[data-cpu]', `${m.cpu_uso.toFixed(1)} %`);
+    poner(c, '[data-cpu-max]', cuota === 'max' ? 'sin límite' : `límite: ${Math.round((Number(cuota) / Number(periodo)) * 100)} %`);
+    poner(c, '[data-mem]', `${m.memoria_mb.toFixed(1)} MB`);
+    poner(c, '[data-mem-max]', limite(m.memoria_max, (n) => `${Math.round(n / 1048576)} MB`));
+    poner(c, '[data-pids]', String(m.procesos));
+    poner(c, '[data-pids-max]', limite(m.pids_max, String));
+  }
+  document.querySelectorAll<HTMLElement>('[data-unidad]').forEach((c) => {
+    const u = c.dataset.unidad!;
+    async function leer() {
+      try { pintar(c, await api<M>(`/api/recursos/metricas/${u}`)); }
+      catch (e) { const ok = c.querySelector('[data-ok]')!; ok.textContent = 'Sin respuesta'; ok.className = 'pill c-coral'; poner(c, '[data-msg]', (e as Error).message); }
+      setTimeout(leer, 3000);
+    }
+    leer();
+    c.querySelector<HTMLFormElement>('[data-form]')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const f = new FormData(ev.target as HTMLFormElement), b = (ev.target as HTMLFormElement).querySelector('button')!;
+      b.disabled = true; poner(c, '[data-msg]', 'Aplicando límites…');
+      try { await api(`/api/recursos/limites/${u}`, { metodo: 'PUT', datos: { cpu: Number(f.get('cpu')), mem: Number(f.get('mem')), pids: Number(f.get('pids')) } }); poner(c, '[data-msg]', 'Límites aplicados en caliente, sin reiniciar el servicio.'); }
+      catch (e) { poner(c, '[data-msg]', (e as Error).message); }
+      b.disabled = false;
+    });
+  });
+</script>

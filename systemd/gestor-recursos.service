@@ -1,0 +1,22 @@
+[Unit]
+Description=Gestor de recursos (cgroups v2) - API REST del Proyecto 9
+After=network.target docker.service
+Wants=docker.service
+# Sin limite de reinicios: el demonio siempre vuelve a levantarse
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/gestor-recursos
+EnvironmentFile=/etc/gestor-recursos.env
+ExecStart=/opt/gestor-recursos/venv/bin/uvicorn api:app --host 127.0.0.1 --port 8600
+# Recuperacion autonoma ante fallos (kill -9, error de ejecucion, etc.)
+Restart=always
+RestartSec=2
+# El gestor tambien queda limitado por cgroups: no puede acabarse el servidor
+CPUQuota=50%
+MemoryMax=256M
+TasksMax=100
+
+[Install]
+WantedBy=multi-user.target
